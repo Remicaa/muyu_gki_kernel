@@ -1,0 +1,202 @@
+name: Build android14-6.1 GKI Kernel (muyu)
+
+on:
+  workflow_dispatch:
+    inputs:
+      os_patch_level:
+        description: "AOSP GKI android14-6.1 monthly branch (2025-06 = 6.1.138, 2025-01 = 6.1.118, 2025-09 = 6.1.145)"
+        type: choice
+        required: true
+        default: "2025-06"
+        options:
+          - "2025-06"
+          - "2025-01"
+          - "2025-09"
+      enable_susfs:
+        description: "Include SUSFS (simonpunk/susfs4ksu gki-android14-6.1)"
+        type: boolean
+        required: true
+        default: true
+      enable_droidspaces:
+        description: "Include Droidspaces-OSS kABI patch & container configs"
+        type: boolean
+        required: true
+        default: true
+      localversion_suffix:
+        description: "Optional LOCALVERSION suffix (e.g. -muyu)"
+        type: string
+        required: false
+        default: "-muyu"
+
+jobs:
+  build-gki:
+    name: "android14-6.1-${{ inputs.os_patch_level }} (KSU-Next${{ inputs.enable_susfs && '+SUSFS' || '' }}${{ inputs.enable_droidspaces && '+Droidspaces' || '' }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@v4
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox"
+          remove_packages_one_command: true
+          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle"
+          testing: false
+
+      - name: Setup swap space for ThinLTO
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 16
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git curl zip unzip lz4 patch python3
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          chmod +x "$HOME/.local/bin/repo"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          git config --global user.name "muyu-gki-builder"
+          git config --global user.email "builder@local"
+          git config --global color.ui false
+
+      - name: Sync AOSP android14-6.1 GKI manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/kernel"
+          cd "$GITHUB_WORKSPACE/kernel"
+
+          FORMATTED_BRANCH="android14-6.1-${{ inputs.os_patch_level }}"
+          echo "Syncing manifest for $FORMATTED_BRANCH"
+
+          repo init -u https://android.googlesource.com/kernel/manifest \
+            -b "common-${FORMATTED_BRANCH}" --depth=1
+
+          REMOTE_BRANCH="$(git ls-remote https://android.googlesource.com/kernel/common "${FORMATTED_BRANCH}" || true)"
+          MANIFEST=".repo/manifests/default.xml"
+
+          if grep -q "deprecated" <<< "$REMOTE_BRANCH"; then
+            echo "[!] Branch is deprecated; rewriting manifest to deprecated/${FORMATTED_BRANCH}"
+            sed -i "s|\"${FORMATTED_BRANCH}\"|\"deprecated/${FORMATTED_BRANCH}\"|g" "$MANIFEST"
+          elif [ -z "$REMOTE_BRANCH" ]; then
+            LATEST_TAG="$(git ls-remote https://android.googlesource.com/kernel/common "refs/tags/${FORMATTED_BRANCH}_r*" 2>/dev/null \
+              | awk '{print $2}' | grep -v '\^{}$' | sed 's|refs/tags/||' \
+              | awk -F'_r' '{print $NF+0, $0}' | sort -n | tail -n 1 | cut -d' ' -f2- || true)"
+            if [ -n "$LATEST_TAG" ]; then
+              echo "[!] Branch head retired; pinning manifest to refs/tags/${LATEST_TAG}"
+              sed -i "/path=\"common\"/ s|revision=\"${FORMATTED_BRANCH}\"|revision=\"refs/tags/${LATEST_TAG}\"|" "$MANIFEST"
+            else
+              echo "ERROR: Could not find branch or release tag for ${FORMATTED_BRANCH}" >&2
+              exit 1
+            fi
+          fi
+
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
+          for attempt in 1 2 3 4 5; do
+            if repo sync -c --no-tags --no-clone-bundle -j"$(nproc)"; then
+              break
+            fi
+            [ "$attempt" -lt 5 ] || { echo "ERROR: repo sync failed after 5 attempts" >&2; exit 1; }
+            echo "[!] repo sync attempt $attempt failed; retrying in $((attempt * 15))s..."
+            sleep $((attempt * 15))
+          done
+
+      - name: Apply KernelSU-Next, SUSFS, and Droidspaces patches
+        env:
+          KERNEL_DIR: ${{ github.workspace }}/kernel
+          REPO_DIR: ${{ github.workspace }}
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
+          ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
+          LOCALVERSION_SUFFIX: ${{ inputs.localversion_suffix }}
+        run: |
+          chmod +x scripts/apply_patches.sh scripts/verify_config.sh
+          ./scripts/apply_patches.sh
+
+      - name: Build GKI kernel with Kleaf/Bazel
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          tools/bazel build \
+            --defconfig_fragment=//common:muyu_defconfig.fragment \
+            //common:kernel_aarch64
+
+      - name: Verify built .config and kABI guards
+        env:
+          KERNEL_DIR: ${{ github.workspace }}/kernel
+          REPO_DIR: ${{ github.workspace }}
+          ENABLE_SUSFS: ${{ inputs.enable_susfs }}
+          ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
+        run: ./scripts/verify_config.sh
+
+      - name: Package AnyKernel3 zip and raw Images
+        id: package
+        run: |
+          set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT_DIR"
+
+          IMAGE="$GITHUB_WORKSPACE/kernel/bazel-bin/common/kernel_aarch64/Image"
+          cp "$IMAGE" "$OUT_DIR/Image"
+          lz4 -B6 --content-size -c "$IMAGE" > "$OUT_DIR/Image.lz4"
+
+          KVER="$(strings "$IMAGE" | grep -m1 'Linux version ' | awk '{print $3}' || echo "6.1-android14-${{ inputs.os_patch_level }}")"
+          DATE_STR="$(date +%d%m%Y)"
+          FEATURES="KSUN"
+          [ "${{ inputs.enable_susfs }}" = "true" ] && FEATURES="${FEATURES}-SUSFS"
+          [ "${{ inputs.enable_droidspaces }}" = "true" ] && FEATURES="${FEATURES}-Droidspaces"
+          ZIP_NAME="AnyKernel3-${KVER}-${FEATURES}_${DATE_STR}00.zip"
+
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$GITHUB_WORKSPACE/AnyKernel3"
+          cd "$GITHUB_WORKSPACE/AnyKernel3"
+          rm -rf .git .github README.md
+
+          cat > anykernel.sh <<'AK3EOF'
+          ### AnyKernel3 Ramdisk Mod Script
+          properties() { '
+          kernel.string=Xiaomi Pad 7 Pro (muyu) GKI Kernel (KSU-Next + SUSFS + Droidspaces)
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=
+          supported.versions=
+          supported.patchlevels=
+          '; }
+
+          block=boot;
+          is_slot_device=1;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=auto;
+          no_block_display=1;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+          flash_boot;
+          AK3EOF
+
+          cp "$IMAGE" ./Image
+          zip -r9 "$OUT_DIR/$ZIP_NAME" .
+          ls -lh "$OUT_DIR"
+          echo "artifact_name=muyu-gki-${{ inputs.os_patch_level }}-${FEATURES}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: |
+            out/AnyKernel3-*.zip
+            out/Image
+            out/Image.lz4
+          retention-days: 30

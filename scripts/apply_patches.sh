@@ -60,9 +60,59 @@ if [ "$ENABLE_SUSFS" = "true" ]; then
 
   (
     cd "$COMMON_DIR"
-    patch -p1 --forward --batch < "$KERNEL_DIR/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch"
+    patch -p1 --forward --batch --fuzz=3 < "$KERNEL_DIR/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch" || true
+
+    # Heal known #include context drift on older 6.1 monthly branches (e.g. 2025-06 / 2025-01)
+    if [ -f fs/namespace.c.rej ]; then
+      python3 - <<'PYEOF'
+from pathlib import Path
+rej = Path("fs/namespace.c.rej").read_text()
+if "susfs_def.h" in rej and "CL_COPY_MNT_NS" in rej and rej.count("@@ ") == 1:
+    src = Path("fs/namespace.c").read_text()
+    if "susfs_def.h" not in src:
+        anchor1 = '#include "internal.h"\n'
+        assert anchor1 in src, "anchor1 missing in fs/namespace.c"
+        src = src.replace(anchor1, anchor1 + '#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS\n', 1)
+    if "CL_COPY_MNT_NS" not in src:
+        anchor2 = '/* Maximum number of mounts in a mount namespace */\n'
+        assert anchor2 in src, "anchor2 missing in fs/namespace.c"
+        block2 = (
+            '#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
+            'extern bool susfs_is_current_ksu_domain(void);\n'
+            'extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\n\n'
+            '#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\n'
+            '#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\n'
+        )
+        src = src.replace(anchor2, block2 + anchor2, 1)
+    Path("fs/namespace.c").write_text(src)
+    Path("fs/namespace.c.rej").unlink()
+    print("[OK] Healed fs/namespace.c #include/extern header hunk")
+PYEOF
+    fi
+
+    if [ -f fs/proc/base.c.rej ]; then
+      python3 - <<'PYEOF'
+from pathlib import Path
+rej = Path("fs/proc/base.c.rej").read_text()
+if "susfs_def.h" in rej and rej.count("@@ ") == 1:
+    src = Path("fs/proc/base.c").read_text()
+    if "susfs_def.h" not in src:
+        anchor = '#include "internal.h"\n'
+        assert anchor in src, "anchor missing in fs/proc/base.c"
+        block = (
+            '#if defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)\n'
+            '#include <linux/susfs_def.h>\n'
+            '#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)\n'
+        )
+        src = src.replace(anchor, block + anchor, 1)
+    Path("fs/proc/base.c").write_text(src)
+    Path("fs/proc/base.c.rej").unlink()
+    print("[OK] Healed fs/proc/base.c #include header hunk")
+PYEOF
+    fi
+
     if find . -name '*.rej' | grep -q .; then
-      echo "ERROR: SUSFS patch produced .rej files:" >&2
+      echo "ERROR: SUSFS patch produced unresolved .rej files:" >&2
       find . -name '*.rej' >&2
       exit 1
     fi

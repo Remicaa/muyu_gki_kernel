@@ -137,6 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           tools/bazel build \
+            --config=fast \
             --defconfig_fragment=//common:muyu_defconfig.fragment \
             //common:kernel_aarch64
 

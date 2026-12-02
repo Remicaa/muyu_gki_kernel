@@ -158,8 +158,9 @@ if [ "$ENABLE_DROIDSPACES" = "true" ]; then
   append_fragment "$REPO_DIR/configs/droidspaces.fragment"
 fi
 
-echo "=== 4. Clean LOCALVERSION & remove -dirty ==="
+echo "=== 4. Disable MODULE_SIG_PROTECT & Clean LOCALVERSION ==="
 {
+  echo "# CONFIG_MODULE_SIG_PROTECT is not set"
   echo "# CONFIG_LOCALVERSION_AUTO is not set"
   if [ -n "$LOCALVERSION_SUFFIX" ]; then
     echo "CONFIG_LOCALVERSION=\"${LOCALVERSION_SUFFIX}\""

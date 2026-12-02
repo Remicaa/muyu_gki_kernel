@@ -27,6 +27,11 @@ retry() {
 
 : > "$FRAGMENT"
 
+append_fragment() {
+  local src="$1"
+  grep -E '^(CONFIG_[A-Z0-9_]+=(y|m|n|"[^"]*")|# CONFIG_[A-Z0-9_]+ is not set)$' "$src" >> "$FRAGMENT"
+}
+
 echo "=== 1. Integrate KernelSU-Next ==="
 if [ "$ENABLE_SUSFS" = "true" ]; then
   KSU_REPO="https://github.com/pershoot/KernelSU-Next.git"
@@ -118,10 +123,7 @@ PYEOF
     fi
   )
 
-  {
-    echo ""
-    cat "$REPO_DIR/configs/susfs.fragment"
-  } >> "$FRAGMENT"
+  append_fragment "$REPO_DIR/configs/susfs.fragment"
 fi
 
 if [ "$ENABLE_DROIDSPACES" = "true" ]; then
@@ -143,16 +145,11 @@ if [ "$ENABLE_DROIDSPACES" = "true" ]; then
     fi
   )
 
-  {
-    echo ""
-    cat "$REPO_DIR/configs/droidspaces.fragment"
-  } >> "$FRAGMENT"
+  append_fragment "$REPO_DIR/configs/droidspaces.fragment"
 fi
 
 echo "=== 4. Clean LOCALVERSION & remove -dirty ==="
 {
-  echo ""
-  echo "# Clean localversion"
   echo "# CONFIG_LOCALVERSION_AUTO is not set"
   if [ -n "$LOCALVERSION_SUFFIX" ]; then
     echo "CONFIG_LOCALVERSION=\"${LOCALVERSION_SUFFIX}\""

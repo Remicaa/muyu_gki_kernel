@@ -42,7 +42,15 @@ else
 fi
 
 rm -rf "$KERNEL_DIR/KernelSU-Next" "$COMMON_DIR/drivers/kernelsu"
-retry git clone --depth=1 -b "$KSU_BRANCH" "$KSU_REPO" "$KERNEL_DIR/KernelSU-Next"
+retry git clone -b "$KSU_BRANCH" "$KSU_REPO" "$KERNEL_DIR/KernelSU-Next"
+
+# Stamp real KSU version/tag into Kbuild fallbacks because Bazel's sandbox strips .git
+KSU_COUNT="$(git -C "$KERNEL_DIR/KernelSU-Next" rev-list --count HEAD 2>/dev/null || echo 3600)"
+KSU_VER=$((30000 + KSU_COUNT))
+KSU_TAG="$(git -C "$KERNEL_DIR/KernelSU-Next" describe --tags --abbrev=0 2>/dev/null || echo v3.0.0)"
+echo "[*] Stamping KernelSU-Next version=${KSU_VER} tag=${KSU_TAG} into Kbuild"
+sed -i "s/^KSU_VERSION_FALLBACK := .*/KSU_VERSION_FALLBACK := ${KSU_VER}/" "$KERNEL_DIR/KernelSU-Next/kernel/Kbuild"
+sed -i "s/^KSU_VERSION_TAG_FALLBACK := .*/KSU_VERSION_TAG_FALLBACK := ${KSU_TAG}/" "$KERNEL_DIR/KernelSU-Next/kernel/Kbuild"
 
 # Wire KernelSU-Next into common/drivers
 ln -sf ../../KernelSU-Next/kernel "$COMMON_DIR/drivers/kernelsu"
@@ -78,7 +86,7 @@ if "susfs_def.h" in rej and "CL_COPY_MNT_NS" in rej and rej.count("@@ ") == 1:
         anchor1 = '#include "internal.h"\n'
         assert anchor1 in src, "anchor1 missing in fs/namespace.c"
         src = src.replace(anchor1, anchor1 + '#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif // #ifdef CONFIG_KSU_SUSFS\n', 1)
-    if "CL_COPY_MNT_NS" not in src:
+    if "#define CL_COPY_MNT_NS" not in src:
         anchor2 = '/* Maximum number of mounts in a mount namespace */\n'
         assert anchor2 in src, "anchor2 missing in fs/namespace.c"
         block2 = (

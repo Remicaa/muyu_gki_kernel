@@ -156,7 +156,7 @@ jobs:
           [ "${{ inputs.enable_droidspaces }}" = "true" ] && FEATURES="${FEATURES}-Droidspaces"
           ZIP_NAME="AnyKernel3-${KVER}-${FEATURES}_${DATE_STR}00.zip"
 
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$GITHUB_WORKSPACE/AnyKernel3"
+          git clone --depth=1 https://github.com/WildKernels/AnyKernel3.git "$GITHUB_WORKSPACE/AnyKernel3"
           cd "$GITHUB_WORKSPACE/AnyKernel3"
           rm -rf .git .github README.md
 

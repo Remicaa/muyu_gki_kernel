@@ -1,0 +1,12 @@
+.superpowers/
+scratch/
+__pycache__/
+dist/
+out/
+build/
+backups/
+kernel/
+AnyKernel3/
+*.img
+*.zip
+.env

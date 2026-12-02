@@ -22,6 +22,15 @@ on:
         type: boolean
         required: true
         default: true
+      droidspaces_kabi_slots:
+        description: "Droidspaces SYSVIPC ANDROID_KABI_RESERVE slots (try 3_4_5 or 1_2_3 if 6_7_8 stalls)"
+        type: choice
+        required: true
+        default: "6_7_8"
+        options:
+          - "6_7_8"
+          - "3_4_5"
+          - "1_2_3"
       localversion_suffix:
         description: "Optional LOCALVERSION suffix (e.g. -muyu)"
         type: string
@@ -117,6 +126,7 @@ jobs:
           REPO_DIR: ${{ github.workspace }}
           ENABLE_SUSFS: ${{ inputs.enable_susfs }}
           ENABLE_DROIDSPACES: ${{ inputs.enable_droidspaces }}
+          DROIDSPACES_KABI_SLOTS: ${{ inputs.droidspaces_kabi_slots }}
           LOCALVERSION_SUFFIX: ${{ inputs.localversion_suffix }}
         run: |
           chmod +x scripts/apply_patches.sh scripts/verify_config.sh
@@ -153,7 +163,7 @@ jobs:
           DATE_STR="$(date +%d%m%Y)"
           FEATURES="KSUN"
           [ "${{ inputs.enable_susfs }}" = "true" ] && FEATURES="${FEATURES}-SUSFS"
-          [ "${{ inputs.enable_droidspaces }}" = "true" ] && FEATURES="${FEATURES}-Droidspaces"
+          [ "${{ inputs.enable_droidspaces }}" = "true" ] && FEATURES="${FEATURES}-Droidspaces-${{ inputs.droidspaces_kabi_slots }}"
           ZIP_NAME="AnyKernel3-${KVER}-${FEATURES}_${DATE_STR}00.zip"
 
           git clone --depth=1 https://github.com/WildKernels/AnyKernel3.git "$GITHUB_WORKSPACE/AnyKernel3"

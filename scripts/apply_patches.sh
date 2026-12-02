@@ -7,6 +7,7 @@ KERNEL_DIR="${KERNEL_DIR:?KERNEL_DIR must be set (path to synced repo root)}"
 REPO_DIR="${REPO_DIR:?REPO_DIR must be set (path to muyu-gki-kernel repo)}"
 ENABLE_SUSFS="${ENABLE_SUSFS:-true}"
 ENABLE_DROIDSPACES="${ENABLE_DROIDSPACES:-true}"
+DROIDSPACES_KABI_SLOTS="${DROIDSPACES_KABI_SLOTS:-6_7_8}"
 LOCALVERSION_SUFFIX="${LOCALVERSION_SUFFIX:--muyu}"
 
 COMMON_DIR="$KERNEL_DIR/common"
@@ -140,8 +141,9 @@ if [ "$ENABLE_DROIDSPACES" = "true" ]; then
   retry git clone --depth=1 -b main \
     https://github.com/ravindu644/Droidspaces-OSS.git "$KERNEL_DIR/Droidspaces-OSS"
 
-  KABI_PATCH="$KERNEL_DIR/Droidspaces-OSS/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch"
+  KABI_PATCH="$KERNEL_DIR/Droidspaces-OSS/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_${DROIDSPACES_KABI_SLOTS}.patch"
   [ -f "$KABI_PATCH" ] || { echo "ERROR: missing $KABI_PATCH" >&2; exit 1; }
+  echo "[*] Applying Droidspaces kABI patch: $(basename "$KABI_PATCH")"
 
   (
     cd "$COMMON_DIR"

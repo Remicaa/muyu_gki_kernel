@@ -8,7 +8,7 @@ REPO_DIR="${REPO_DIR:?REPO_DIR must be set (path to muyu-gki-kernel repo)}"
 ENABLE_SUSFS="${ENABLE_SUSFS:-true}"
 ENABLE_DROIDSPACES="${ENABLE_DROIDSPACES:-true}"
 DROIDSPACES_KABI_SLOTS="${DROIDSPACES_KABI_SLOTS:-6_7_8}"
-LOCALVERSION_SUFFIX="${LOCALVERSION_SUFFIX:--muyu}"
+LOCALVERSION_SUFFIX="${LOCALVERSION_SUFFIX:-}"
 
 COMMON_DIR="$KERNEL_DIR/common"
 FRAGMENT="$COMMON_DIR/muyu_defconfig.fragment"
@@ -167,9 +167,22 @@ echo "=== 4. Disable MODULE_SIG_PROTECT & Clean LOCALVERSION ==="
   fi
 } >> "$FRAGMENT"
 
-# Prevent -dirty suffix from appearing in uname -r
+# Prevent -dirty / -maybe-dirty suffixes in uname -r
 if [ -f "$COMMON_DIR/scripts/setlocalversion" ]; then
-  sed -i 's/ -dirty//g' "$COMMON_DIR/scripts/setlocalversion"
+  sed -i 's/-maybe-dirty//g; s/ -dirty//g; s/-dirty//g' "$COMMON_DIR/scripts/setlocalversion"
+fi
+if [ -f "$KERNEL_DIR/build/kernel/kleaf/impl/stamp.bzl" ]; then
+  sed -i 's/-maybe-dirty//g' "$KERNEL_DIR/build/kernel/kleaf/impl/stamp.bzl"
+fi
+
+# Stamp real kernel commit timestamp so uname -v does not show Jan 1 1970
+if [ -f "$COMMON_DIR/build.config.gki.aarch64" ]; then
+  COMMIT_EPOCH="$(git -C "$COMMON_DIR" log -1 --format=%ct 2>/dev/null || date +%s)"
+  COMMIT_DATE="$(TZ=UTC date -d "@${COMMIT_EPOCH}" '+%a %b %e %H:%M:%S UTC %Y' 2>/dev/null || date -u)"
+  if ! grep -q 'KBUILD_BUILD_TIMESTAMP' "$COMMON_DIR/build.config.gki.aarch64"; then
+    printf '\nexport SOURCE_DATE_EPOCH=%q\nexport KBUILD_BUILD_TIMESTAMP=%q\n' \
+      "$COMMIT_EPOCH" "$COMMIT_DATE" >> "$COMMON_DIR/build.config.gki.aarch64"
+  fi
 fi
 
 echo "=== Final muyu_defconfig.fragment ==="

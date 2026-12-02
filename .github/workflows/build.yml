@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       os_patch_level:
-        description: "AOSP GKI android14-6.1 monthly branch (2025-06 = 6.1.138, 2025-01 = 6.1.118, 2025-09 = 6.1.145)"
+        description: "AOSP GKI android14-6.1 monthly branch (2025-01 = 6.1.118 [recommended for muyu Wi-Fi], 2025-06 = 6.1.138, 2025-09 = 6.1.145)"
         type: choice
         required: true
-        default: "2025-06"
+        default: "2025-01"
         options:
-          - "2025-06"
           - "2025-01"
+          - "2025-06"
           - "2025-09"
       enable_susfs:
         description: "Include SUSFS (simonpunk/susfs4ksu gki-android14-6.1)"
@@ -32,10 +32,10 @@ on:
           - "3_4_5"
           - "1_2_3"
       localversion_suffix:
-        description: "Optional LOCALVERSION suffix (e.g. -muyu)"
+        description: "Optional LOCALVERSION suffix (leave blank for clean stock-looking uname)"
         type: string
         required: false
-        default: "-muyu"
+        default: ""
 
 jobs:
   build-gki:
